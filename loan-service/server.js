@@ -46,13 +46,24 @@ const initDB = async () => {
 
     console.log('✅ Database initialized');
   } catch (error) {
-    console.error('❌ Database initialization error:', error);
+    console.error('❌ Database initialization error:', error.message);
+    // Retry: PostgreSQL may not be ready yet (Kubernetes start order is not guaranteed)
+    setTimeout(initDB, 5000);
   }
 };
 
 initDB();
 
 // Health Check
+app.get('/ready', async (req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.json({ status: 'ready' });
+  } catch (e) {
+    res.status(503).json({ status: 'not ready', error: e.message });
+  }
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'healthy', service: 'loan-service' });
 });
@@ -428,4 +439,11 @@ app.get('/api/loans/stats/summary', async (req, res) => {
 const PORT = process.env.PORT || 3003;
 app.listen(PORT, () => {
   console.log(`🚀 Loan Service running on port ${PORT}`);
+});
+
+// Graceful shutdown (Kubernetes sends SIGTERM before killing the pod)
+process.on('SIGTERM', async () => {
+  console.log('SIGTERM received, closing DB pool...');
+  await pool.end().catch(() => {});
+  process.exit(0);
 });

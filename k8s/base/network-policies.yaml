@@ -1,0 +1,117 @@
+# Zero-trust networking (enforced by the NetworkPolicy controller embedded in K3S)
+# 1) deny all incoming traffic by default, 2) open only the flows the app needs.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: library
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+# Traefik (kube-system) -> frontend
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-to-frontend
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: frontend
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 8080
+---
+# frontend -> user-service ; loan-service -> user-service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-user-service
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: user-service
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: frontend } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: loan-service } }
+      ports:
+        - port: 3001
+---
+# frontend -> book-service ; loan-service -> book-service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-book-service
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: book-service
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: frontend } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: loan-service } }
+      ports:
+        - port: 3002
+---
+# frontend -> loan-service
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-loan-service
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: loan-service
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: frontend } }
+      ports:
+        - port: 3003
+---
+# book-service & loan-service -> PostgreSQL
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-postgres
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: book-service } }
+        - podSelector: { matchLabels: { app.kubernetes.io/name: loan-service } }
+      ports:
+        - port: 5432
+---
+# user-service -> MongoDB
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-to-mongodb
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mongodb
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: user-service } }
+      ports:
+        - port: 27017

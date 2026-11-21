@@ -1,364 +1,146 @@
-# Guide de Déploiement - Library Management System
+# 🚀 Guide de déploiement — K3S sur 3 VMs (VirtualBox)
 
-## Prérequis
+Cluster cible :
 
-### 1. Installation de K3S
+| VM | Rôle | Exemple d'IP |
+|---|---|---|
+| `k3s-master` | server (control plane + workloads) | 192.168.56.10 |
+| `k3s-agent1` | agent (worker) | 192.168.56.11 |
+| `k3s-agent2` | agent (worker) | 192.168.56.12 |
 
-#### Sur le Master Node (VM1):
-```bash
-# Installer K3S
-curl -sfL https://get.k3s.io | sh -
+Remplace les IP par les tiennes (`ip -4 a` dans chaque VM).
 
-# Vérifier l'installation
-sudo kubectl get nodes
+---
 
-# Récupérer le token pour les workers
-sudo cat /var/lib/rancher/k3s/server/node-token
+## 0. Préparer les VMs (à faire sur les 3)
 
-# Récupérer l'IP du master
-ip addr show
-```
+**Réseau VirtualBox** : chaque VM a besoin
+- d'un adaptateur **NAT** (accès Internet pour télécharger K3S et les images), **et**
+- d'un adaptateur **Réseau privé hôte (Host-only)** ou **Accès par pont (Bridged)** pour que les VMs se voient entre elles et que ton PC puisse ouvrir l'application.
 
-#### Sur les Worker Nodes (VM2 & VM3):
-```bash
-# Remplacer <MASTER_IP> par l'IP de VM1 et <TOKEN> par le token récupéré
-curl -sfL https://get.k3s.io | K3S_URL=https://<MASTER_IP>:6443 K3S_TOKEN=<TOKEN> sh -
-
-# Vérifier que le node a rejoint le cluster (depuis le master)
-sudo kubectl get nodes
-```
-
-### 2. Installation de Docker (pour construire les images)
+**Noms uniques — très important si les VMs ont été clonées** : K3S refuse deux nœuds avec le même hostname.
 
 ```bash
-# Sur une machine avec Docker (peut être votre PC)
-# Installer Docker
-curl -fsSL https://get.docker.com -o get-docker.sh
-sh get-docker.sh
-sudo usermod -aG docker $USER
+# sur chaque VM, avec son propre nom
+sudo hostnamectl set-hostname k3s-master      # k3s-agent1 / k3s-agent2 sur les autres
+# si VM clonée : régénérer le machine-id
+sudo rm -f /etc/machine-id && sudo systemd-machine-id-setup
+sudo reboot
 ```
 
-## Déploiement
+Vérifier que les VMs se pingent : `ping 192.168.56.11` depuis le master, etc.
 
-### Étape 1: Construire les Images Docker
+---
 
-#### Option A: Sur votre PC Windows (avec PowerShell)
-```powershell
-cd library-management-k8s
-.\scripts\build-images.ps1
-```
+## 1. Installer K3S
 
-#### Option B: Sur Linux/Mac
-```bash
-cd library-management-k8s
-chmod +x scripts/build-images.sh
-./scripts/build-images.sh
-```
-
-### Étape 2: Sauvegarder et Transférer les Images
-
-#### Sauvegarder les images:
-```bash
-docker save -o library-images.tar \
-  library-user-service:1.0 \
-  library-book-service:1.0 \
-  library-loan-service:1.0 \
-  library-frontend:1.0
-```
-
-#### Transférer vers le cluster K3S:
-```bash
-# Depuis votre PC vers le master node
-scp library-images.tar user@<MASTER_IP>:/home/user/
-
-# Sur le master node, charger les images
-sudo k3s ctr images import /home/user/library-images.tar
-```
-
-Ou utilisez un registry Docker privé:
-```bash
-# Tag et push vers votre registry
-docker tag library-user-service:1.0 <your-registry>/library-user-service:1.0
-docker push <your-registry>/library-user-service:1.0
-# Répéter pour tous les services
-
-# Modifier les manifests K8S pour utiliser votre registry
-# Dans k8s/services/*.yaml, remplacer:
-# image: library-user-service:1.0
-# par:
-# image: <your-registry>/library-user-service:1.0
-```
-
-### Étape 3: Créer les Répertoires pour Persistent Volumes
+### Master
 
 ```bash
-# Sur chaque node du cluster
-sudo mkdir -p /mnt/data/postgres
-sudo mkdir -p /mnt/data/mongodb
-sudo chmod -R 777 /mnt/data
+curl -sfL https://get.k3s.io | sh -s - server \
+  --node-ip 192.168.56.10 \
+  --write-kubeconfig-mode 644
+
+sudo cat /var/lib/rancher/k3s/server/node-token     # copier ce token
+kubectl get nodes
 ```
 
-### Étape 4: Transférer les Manifests K8S
+> `--node-ip` force K3S à utiliser l'interface host-only/bridged (et non l'interface NAT 10.0.2.15, identique sur toutes les VMs VirtualBox → sinon le réseau entre pods ne marche pas).
+
+### Agents (agent1 puis agent2)
 
 ```bash
-# Depuis votre PC vers le master node
-scp -r library-management-k8s user@<MASTER_IP>:/home/user/
+curl -sfL https://get.k3s.io | \
+  K3S_URL=https://192.168.56.10:6443 \
+  K3S_TOKEN=<token-du-master> \
+  sh -s - agent --node-ip 192.168.56.11        # .12 sur agent2
 ```
 
-### Étape 5: Déployer sur K3S
-
-#### Sur Windows (PowerShell):
-```powershell
-# Se connecter au master node via SSH ou copier les fichiers
-ssh user@<MASTER_IP>
-cd library-management-k8s
-chmod +x scripts/deploy-k8s.sh
-./scripts/deploy-k8s.sh
-```
-
-Ou manuellement:
-```bash
-# Sur le master node
-cd library-management-k8s
-
-# Créer le namespace
-kubectl apply -f k8s/namespace.yaml
-
-# Créer secrets et configmaps
-kubectl apply -f k8s/secrets/
-kubectl apply -f k8s/configmaps/
-
-# Déployer les bases de données
-kubectl apply -f k8s/postgres/
-kubectl apply -f k8s/mongodb/
-
-# Attendre que les bases de données soient prêtes
-kubectl wait --for=condition=ready pod -l app=postgres -n library --timeout=300s
-kubectl wait --for=condition=ready pod -l app=mongodb -n library --timeout=300s
-
-# Déployer les microservices
-kubectl apply -f k8s/services/
-
-# Vérifier le statut
-kubectl get pods -n library
-kubectl get svc -n library
-```
-
-### Étape 6: Vérifier le Déploiement
+### Vérification (sur le master)
 
 ```bash
-# Vérifier tous les pods
-kubectl get pods -n library -o wide
-
-# Vérifier les services
-kubectl get svc -n library
-
-# Vérifier les logs d'un pod
-kubectl logs <pod-name> -n library
-
-# Décrire un pod en cas de problème
-kubectl describe pod <pod-name> -n library
-
-# Vérifier les events
-kubectl get events -n library --sort-by='.lastTimestamp'
-```
-
-### Étape 7: Accéder à l'Application
-
-```bash
-# Récupérer l'IP d'un node
 kubectl get nodes -o wide
+# NAME         STATUS   ROLES                  ...   INTERNAL-IP
+# k3s-master   Ready    control-plane,master   ...   192.168.56.10
+# k3s-agent1   Ready    <none>                 ...   192.168.56.11
+# k3s-agent2   Ready    <none>                 ...   192.168.56.12
 ```
 
-Accéder à:
-- **Frontend**: `http://<NODE_IP>:30080`
-- **User Service**: `http://<NODE_IP>:30001`
-- **Book Service**: `http://<NODE_IP>:30002`
-- **Loan Service**: `http://<NODE_IP>:30003`
+---
 
-## Test de l'Application
+## 2. Publier le code et les images
 
-### 1. Créer un utilisateur
-```bash
-curl -X POST http://<NODE_IP>:30001/api/users/register \
-  -H "Content-Type: application/json" \
-  -d '{
-    "username": "admin",
-    "email": "admin@library.com",
-    "password": "admin123",
-    "role": "admin",
-    "firstName": "Admin",
-    "lastName": "User"
-  }'
-```
+1. Créer un dépôt **public** `library-management-k8s` sur GitHub et y pousser ce projet.
+2. L'onglet **Actions** lance automatiquement *Build & push images* (≈ 3–5 min). Il construit les 4 images et les publie sur `ghcr.io/<github-user>/library-*:1.0.0`.
+3. Rendre les images publiques : GitHub → ton profil → **Packages** → pour chacun des 4 packages → **Package settings** → **Change visibility** → **Public**.
+   *(Sinon les nœuds K3S ne peuvent pas les télécharger : erreur `ImagePullBackOff`.)*
 
-### 2. Ajouter un livre
-```bash
-# Utiliser le token reçu lors de l'inscription
-curl -X POST http://<NODE_IP>:30002/api/books \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <TOKEN>" \
-  -d '{
-    "title": "1984",
-    "author": "George Orwell",
-    "isbn": "978-0451524935",
-    "category": "Fiction",
-    "quantity": 5,
-    "description": "A dystopian social science fiction novel"
-  }'
-```
+---
 
-### 3. Emprunter un livre
-```bash
-curl -X POST http://<NODE_IP>:30003/api/loans \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <TOKEN>" \
-  -d '{
-    "userId": "<USER_ID>",
-    "bookId": 1
-  }'
-```
-
-## Dépannage
-
-### Les pods ne démarrent pas
+## 3. Déployer l'application (sur le master)
 
 ```bash
-# Vérifier les logs
-kubectl logs <pod-name> -n library
-
-# Vérifier les events
-kubectl describe pod <pod-name> -n library
-
-# Vérifier les images
-sudo k3s crictl images
+sudo apt-get install -y git
+git clone https://github.com/<github-user>/library-management-k8s.git
+cd library-management-k8s
+./scripts/deploy-k8s.sh <github-user>
 ```
 
-### Problème de connexion aux bases de données
+Ce que fait le script :
+1. crée `k8s/base/config/secrets.env` avec des mots de passe aléatoires (fichier ignoré par git) ;
+2. remplace `GITHUB_USER` dans `k8s/kustomization.yaml` ;
+3. `kubectl apply -k k8s/` (namespace, quota, config, secret, bases, microservices, frontend, ingress, network policies) ;
+4. attend que les StatefulSets puis les Deployments soient prêts.
+
+Déploiement manuel équivalent :
 
 ```bash
-# Vérifier que les pods de BDD sont running
-kubectl get pods -n library | grep -E 'postgres|mongodb'
-
-# Tester la connexion
-kubectl exec -it <postgres-pod> -n library -- psql -U postgres -d librarydb
-kubectl exec -it <mongodb-pod> -n library -- mongosh -u root -p mongopassword
+cp k8s/base/config/secrets.env.example k8s/base/config/secrets.env   # puis éditer les valeurs
+sed -i 's/GITHUB_USER/<github-user>/g' k8s/kustomization.yaml
+kubectl apply -k k8s/
 ```
 
-### Persistent Volumes ne se créent pas
+---
+
+## 4. Vérifier et tester
 
 ```bash
-# Vérifier les PV et PVC
-kubectl get pv
-kubectl get pvc -n library
-
-# S'assurer que les répertoires existent
-sudo ls -la /mnt/data/
+./scripts/check-status.sh
+kubectl -n library get pods -o wide        # les pods sont répartis sur les 3 nœuds
 ```
 
-### Les services ne sont pas accessibles
+Ouvrir dans le navigateur de ton PC : **http://192.168.56.10/** (ou l'IP de n'importe quel nœud).
+
+Données de démonstration :
 
 ```bash
-# Vérifier les services
-kubectl get svc -n library
-
-# Vérifier les endpoints
-kubectl get endpoints -n library
-
-# Vérifier les règles de firewall
-sudo firewall-cmd --list-all  # CentOS/RHEL
-sudo ufw status               # Ubuntu
+./scripts/init-sample-data.sh 192.168.56.10
+# admin@library.com / admin123
 ```
+
+### Captures conseillées pour le rendu
+- `kubectl get nodes -o wide` (3 nœuds Ready)
+- `kubectl -n library get all,pvc,ingress,networkpolicy -o wide`
+- l'application dans le navigateur (catalogue, emprunt)
+- un pod supprimé puis recréé automatiquement (self-healing)
+
+---
+
+## 5. Dépannage
+
+| Symptôme | Cause probable / solution |
+|---|---|
+| `ImagePullBackOff` | Packages GHCR encore privés, ou mauvais `<github-user>` dans `k8s/kustomization.yaml`. `kubectl -n library describe pod <pod>` |
+| Pod en `Init:0/1` longtemps | La base n'est pas prête : `kubectl -n library logs sts/postgres` / `sts/mongodb` |
+| Agent qui ne rejoint pas le cluster | Hostname identique (VM clonée), mauvais token, port 6443 bloqué : `sudo journalctl -u k3s-agent -f` |
+| Les services ne se joignent pas entre nœuds | `--node-ip` non défini → K3S utilise l'IP NAT 10.0.2.15. Réinstaller avec `--node-ip` |
+| Page blanche / 404 | `kubectl -n library get ingress` et `kubectl -n kube-system get pods -l app.kubernetes.io/name=traefik` |
+| Mot de passe changé dans `secrets.env` mais la base refuse | Les bases n'utilisent le mot de passe qu'à la 1ʳᵉ initialisation : `./scripts/cleanup.sh` puis redéployer |
+
+> ℹ️ Les volumes `local-path` sont liés au nœud où la base a démarré. Si tu fais un `kubectl drain` du nœud qui héberge PostgreSQL ou MongoDB, la base restera `Pending` jusqu'au `kubectl uncordon` — c'est normal pour un stockage local.
 
 ## Nettoyage
 
-### Supprimer l'application
-
 ```bash
-# Supprimer tout le namespace
-kubectl delete namespace library
-
-# Supprimer les persistent volumes
-kubectl delete pv postgres-pv mongodb-pv
+./scripts/cleanup.sh
 ```
-
-### Nettoyer les données
-
-```bash
-# Sur chaque node
-sudo rm -rf /mnt/data/postgres
-sudo rm -rf /mnt/data/mongodb
-```
-
-## Maintenance
-
-### Mettre à jour une image
-
-```bash
-# Reconstruire l'image avec un nouveau tag
-docker build -t library-user-service:1.1 ./user-service
-
-# Sauvegarder et transférer
-docker save library-user-service:1.1 | sudo k3s ctr images import -
-
-# Mettre à jour le deployment
-kubectl set image deployment/user-service user-service=library-user-service:1.1 -n library
-
-# Ou modifier le fichier yaml et réappliquer
-kubectl apply -f k8s/services/user-service-deployment.yaml
-```
-
-### Scaler les services
-
-```bash
-# Augmenter le nombre de replicas
-kubectl scale deployment user-service --replicas=3 -n library
-
-# Vérifier
-kubectl get pods -n library
-```
-
-### Voir les logs en temps réel
-
-```bash
-# Logs d'un pod spécifique
-kubectl logs -f <pod-name> -n library
-
-# Logs de tous les pods d'un service
-kubectl logs -f -l app=user-service -n library
-```
-
-## Monitoring
-
-### Vérifier l'utilisation des ressources
-
-```bash
-# Par node
-kubectl top nodes
-
-# Par pod
-kubectl top pods -n library
-
-# Détails d'un pod
-kubectl describe pod <pod-name> -n library
-```
-
-## Bonnes Pratiques Appliquées
-
-1. ✅ **Namespaces**: Isolation des ressources
-2. ✅ **Resource Limits**: CPU et mémoire limités
-3. ✅ **Health Checks**: Liveness et Readiness probes
-4. ✅ **ConfigMaps & Secrets**: Configuration externalisée
-5. ✅ **Persistent Volumes**: Persistance des données
-6. ✅ **Multiple Replicas**: Haute disponibilité
-7. ✅ **NodePort Services**: Accès externe
-8. ✅ **Labels & Selectors**: Organisation des ressources
-9. ✅ **Security**: Secrets pour les mots de passe
-10. ✅ **Rolling Updates**: Déploiement sans interruption
-
-## Support
-
-Pour toute question ou problème:
-1. Vérifier les logs des pods
-2. Vérifier les events du namespace
-3. Consulter la documentation K3S: https://docs.k3s.io/

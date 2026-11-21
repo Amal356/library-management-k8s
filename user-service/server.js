@@ -13,9 +13,15 @@ app.use(express.json());
 const MONGO_URI = process.env.MONGO_URI || 'mongodb://mongodb:27017/librarydb';
 const JWT_SECRET = process.env.JWT_SECRET || 'library-secret-key-change-in-production';
 
-mongoose.connect(MONGO_URI)
-  .then(() => console.log('✅ Connected to MongoDB'))
-  .catch(err => console.error('❌ MongoDB connection error:', err));
+const connectWithRetry = () => {
+  mongoose.connect(MONGO_URI)
+    .then(() => console.log('✅ Connected to MongoDB'))
+    .catch(err => {
+      console.error('❌ MongoDB connection error:', err.message);
+      setTimeout(connectWithRetry, 5000);
+    });
+};
+connectWithRetry();
 
 // User Schema
 const userSchema = new mongoose.Schema({
@@ -63,6 +69,12 @@ const verifyToken = (req, res, next) => {
 };
 
 // Health Check
+app.get('/ready', (req, res) => {
+  // 1 = connected
+  if (mongoose.connection.readyState === 1) return res.json({ status: 'ready' });
+  res.status(503).json({ status: 'not ready' });
+});
+
 app.get('/health', (req, res) => {
   res.json({ status: 'healthy', service: 'user-service' });
 });
@@ -328,4 +340,11 @@ app.get('/api/reviews/book/:bookId/average', async (req, res) => {
 const PORT = process.env.PORT || 3001;
 app.listen(PORT, () => {
   console.log(`🚀 User Service running on port ${PORT}`);
+});
+
+// Graceful shutdown (Kubernetes sends SIGTERM before killing the pod)
+process.on('SIGTERM', async () => {
+  console.log('SIGTERM received, closing MongoDB connection...');
+  await mongoose.connection.close().catch(() => {});
+  process.exit(0);
 });

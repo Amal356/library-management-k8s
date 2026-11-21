@@ -1,0 +1,40 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: library
+  labels:
+    app.kubernetes.io/part-of: library
+    # Pod Security Admission: reject privileged pods in this namespace
+    pod-security.kubernetes.io/enforce: baseline
+    pod-security.kubernetes.io/warn: restricted
+---
+# Caps the total resources the whole namespace can consume
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: library-quota
+  namespace: library
+spec:
+  hard:
+    requests.cpu: "4"
+    requests.memory: 6Gi
+    limits.cpu: "12"
+    limits.memory: 12Gi
+    persistentvolumeclaims: "5"
+    pods: "40"
+---
+# Default requests/limits for any container that forgets to declare them
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: library-defaults
+  namespace: library
+spec:
+  limits:
+    - type: Container
+      default:
+        cpu: 200m
+        memory: 256Mi
+      defaultRequest:
+        cpu: 50m
+        memory: 64Mi

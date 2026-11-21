@@ -1,0 +1,31 @@
+# Non-sensitive configuration (sensitive values live in the Secret)
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: app-config
+  namespace: library
+data:
+  # Databases (one database per microservice)
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  BOOKS_DB_NAME: booksdb
+  LOANS_DB_NAME: loansdb
+  MONGODB_HOST: mongodb
+  MONGODB_PORT: "27017"
+  USERS_DB_NAME: usersdb
+  # Inter-service communication (Kubernetes DNS)
+  BOOK_SERVICE_URL: http://book-service:3002
+  USER_SERVICE_URL: http://user-service:3001
+  # Business rules
+  LOAN_DURATION_DAYS: "14"
+  FINE_PER_DAY: "1.0"
+---
+# Creates the second database (loansdb) on first PostgreSQL start
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: library
+data:
+  01-create-loans-db.sql: |
+    CREATE DATABASE loansdb;

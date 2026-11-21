@@ -1,0 +1,44 @@
+# Deploy everything with:   kubectl apply -k k8s/
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: library
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: library
+      app.kubernetes.io/managed-by: kustomize
+
+resources:
+  - base/namespace.yaml
+  - base/config/app-config.yaml
+  - base/databases/postgres.yaml
+  - base/databases/mongodb.yaml
+  - base/apps/user-service.yaml
+  - base/apps/book-service.yaml
+  - base/apps/loan-service.yaml
+  - base/apps/frontend.yaml
+  - base/ingress.yaml
+  - base/network-policies.yaml
+
+# Secret generated from a git-ignored file (copy base/config/secrets.env.example -> secrets.env).
+# The name gets a content hash, so changing a secret automatically triggers a rolling update.
+secretGenerator:
+  - name: db-secrets
+    envs:
+      - base/config/secrets.env
+
+# Images built & pushed by GitHub Actions (.github/workflows/build-images.yml) to GHCR.
+# >>> Replace GITHUB_USER with your GitHub username (lowercase) <<<
+images:
+  - name: library-user-service
+    newName: ghcr.io/GITHUB_USER/library-user-service
+    newTag: "1.0.0"
+  - name: library-book-service
+    newName: ghcr.io/GITHUB_USER/library-book-service
+    newTag: "1.0.0"
+  - name: library-loan-service
+    newName: ghcr.io/GITHUB_USER/library-loan-service
+    newTag: "1.0.0"
+  - name: library-frontend
+    newName: ghcr.io/GITHUB_USER/library-frontend
+    newTag: "1.0.0"

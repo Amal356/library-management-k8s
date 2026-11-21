@@ -4,14 +4,14 @@
 # Usage: ./init-sample-data.sh <NODE_IP>
 
 if [ -z "$1" ]; then
-    echo "Usage: $0 <NODE_IP>"
+    echo "Usage: $0 <NODE_IP>   (IP of any K3S node; traffic goes through the Traefik ingress)"
     echo "Example: $0 192.168.1.100"
     exit 1
 fi
 
 NODE_IP=$1
-USER_SERVICE="http://$NODE_IP:30001"
-BOOK_SERVICE="http://$NODE_IP:30002"
+USER_SERVICE="http://$NODE_IP"
+BOOK_SERVICE="http://$NODE_IP"
 
 echo "🎯 Initializing sample data for Library Management System"
 echo "=================================================="
@@ -234,7 +234,7 @@ echo "   - 3 users created (1 admin, 2 members)"
 echo "   - 10 books added across various categories"
 echo ""
 echo "🌐 Access the application:"
-echo "   Frontend: http://$NODE_IP:30080"
+echo "   Frontend: http://$NODE_IP/"
 echo ""
 echo "🔑 Login credentials:"
 echo "   Admin: admin@library.com / admin123"

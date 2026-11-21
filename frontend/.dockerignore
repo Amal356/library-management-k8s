@@ -1,7 +1,8 @@
 node_modules
+build
 npm-debug.log
 .env
 .git
 .gitignore
-build
+Dockerfile
 *.md
