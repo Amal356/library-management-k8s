@@ -27,6 +27,58 @@ flowchart LR
 
 Chaque microservice possède **sa propre base** (pattern *database per service*) : le loan-service ne lit jamais la base des livres, il passe par l'API REST du book-service.
 
+## Captures d'écran
+
+**Page de connexion** (via l'Ingress Traefik, `http://192.168.56.10`)
+
+![Page de connexion](captures/01-connexion.png)
+
+**Mes emprunts** : retourner ou prolonger un livre
+
+![Liste des emprunts](captures/02-mes-emprunts.png)
+
+**Amende calculée pour un livre rendu en retard**
+
+![Amende de 12 euros](captures/03-amende.png)
+
+**CI GitHub Actions** : construction et publication des 4 images
+
+![GitHub Actions](captures/04-github-actions.png)
+
+**Cluster K3S : 3 nœuds `Ready`**
+
+```text
+NAME         STATUS   ROLES           AGE   VERSION        INTERNAL-IP
+k3s-agent1   Ready    <none>          88d   v1.36.4+k3s1   192.168.56.11
+k3s-agent2   Ready    <none>          88d   v1.36.4+k3s1   192.168.56.12
+k3s-master   Ready    control-plane   88d   v1.36.4+k3s1   192.168.56.10
+```
+
+**Pods répartis sur les nœuds**
+
+```text
+NAME                            READY   STATUS    NODE
+book-service-774dbf44b5-r7f99   1/1     Running   k3s-agent1
+book-service-774dbf44b5-w65t4   1/1     Running   k3s-agent2
+frontend-674fcc4848-zmdc7       1/1     Running   k3s-agent2
+frontend-674fcc4848-zslzz       1/1     Running   k3s-master
+loan-service-74b9947858-cv594   1/1     Running   k3s-agent1
+loan-service-74b9947858-fxn2t   1/1     Running   k3s-agent2
+mongodb-0                       1/1     Running   k3s-agent1
+postgres-0                      1/1     Running   k3s-agent2
+user-service-8488477c75-pps8l   1/1     Running   k3s-agent1
+user-service-8488477c75-vz8lh   1/1     Running   k3s-master
+```
+
+**Restauration de la sauvegarde PostgreSQL**
+
+```text
+Restoring /backup/loansdb-20261224-203706.sql into restore_test
+Loans in the real database: 6
+Loans in the restored copy: 6
+RESTORE OK
+```
+
 ## Structure du dépôt
 
 ```
@@ -48,6 +100,7 @@ Chaque microservice possède **sa propre base** (pattern *database per service*)
 │       └── backup.yaml             # Sauvegarde PostgreSQL + test de restauration
 ├── .github/workflows/     # CI : build & push des images vers ghcr.io
 ├── scripts/               # deploy / status / cleanup / données de test
+├── captures/              # Captures d'écran du README
 ├── docker-compose.yml     # Lancement local sans Kubernetes
 └── DEPLOY-GUIDE.md        # Guide pas à pas sur 3 VMs
 ```
