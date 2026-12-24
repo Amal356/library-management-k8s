@@ -33,6 +33,10 @@ Chaque microservice possède **sa propre base** (pattern *database per service*)
 
 ![Page de connexion](captures/01-connexion.png)
 
+**Catalogue de livres** : recherche, catégories et stock disponible
+
+![Catalogue de livres](captures/05-catalogue.png)
+
 **Mes emprunts** : retourner ou prolonger un livre
 
 ![Liste des emprunts](captures/02-mes-emprunts.png)
