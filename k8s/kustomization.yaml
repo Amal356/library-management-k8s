@@ -22,6 +22,8 @@ resources:
 
   - base/rbac.yaml
 
+  - base/backup.yaml
+
 # Secret generated from a git-ignored file (copy base/config/secrets.env.example -> secrets.env).
 # The name gets a content hash, so changing a secret automatically triggers a rolling update.
 secretGenerator:

@@ -1,0 +1,192 @@
+# Automatic PostgreSQL backup (booksdb + loansdb) to a dedicated volume.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-pvc
+  namespace: library
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+# default-deny blocks everything: open only backup pods -> PostgreSQL
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backup-to-postgres
+  namespace: library
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: postgres-backup } }
+      ports:
+        - port: 5432
+---
+# Every hour: one .sql file per database, files older than 7 days are deleted
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  namespace: library
+spec:
+  schedule: "0 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-backup
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: backup
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  until pg_isready -q; do echo "waiting for postgres"; sleep 2; done
+                  STAMP=$(date +%Y%m%d-%H%M%S)
+                  for DB in $BOOKS_DB $LOANS_DB; do
+                    pg_dump --clean --if-exists -d "$DB" -f "/backup/.$DB.tmp"
+                    mv "/backup/.$DB.tmp" "/backup/$DB-$STAMP.sql"
+                    echo "OK $DB-$STAMP.sql"
+                  done
+                  find /backup -name '*.sql' -mtime +7 -delete
+                  ls -lh /backup
+              env:
+                - name: PGHOST
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: POSTGRES_HOST }
+                - name: PGPORT
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: POSTGRES_PORT }
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef: { name: db-secrets, key: postgres-user }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: db-secrets, key: postgres-password }
+                - name: BOOKS_DB
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: BOOKS_DB_NAME }
+                - name: LOANS_DB
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: LOANS_DB_NAME }
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits:   { cpu: 500m, memory: 256Mi }
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: backup-pvc
+---
+# Restore test, started by hand only (suspend: true):
+#   kubectl -n library create job restore-test --from=cronjob/postgres-restore-test
+# Loads the latest loansdb backup into a temporary database: real data is never touched.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-restore-test
+  namespace: library
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: postgres-backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            runAsGroup: 70
+            fsGroup: 70
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: restore-test
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              command: ["sh", "-c"]
+              args:
+                - |
+                  set -eu
+                  until pg_isready -q; do echo "waiting for postgres"; sleep 2; done
+                  FILE=$(ls -1 /backup/"$LOANS_DB"-*.sql | tail -n 1)
+                  echo "Restoring $FILE into restore_test"
+                  psql -q -d postgres -c "DROP DATABASE IF EXISTS restore_test"
+                  psql -q -d postgres -c "CREATE DATABASE restore_test"
+                  psql -q -v ON_ERROR_STOP=1 -d restore_test -f "$FILE" > /dev/null
+                  echo "Loans in the real database: $(psql -At -d "$LOANS_DB" -c 'SELECT count(*) FROM loans')"
+                  echo "Loans in the restored copy: $(psql -At -d restore_test -c 'SELECT count(*) FROM loans')"
+                  psql -q -d postgres -c "DROP DATABASE restore_test"
+                  echo "RESTORE OK"
+              env:
+                - name: PGHOST
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: POSTGRES_HOST }
+                - name: PGPORT
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: POSTGRES_PORT }
+                - name: PGUSER
+                  valueFrom:
+                    secretKeyRef: { name: db-secrets, key: postgres-user }
+                - name: PGPASSWORD
+                  valueFrom:
+                    secretKeyRef: { name: db-secrets, key: postgres-password }
+                - name: BOOKS_DB
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: BOOKS_DB_NAME }
+                - name: LOANS_DB
+                  valueFrom:
+                    configMapKeyRef: { name: app-config, key: LOANS_DB_NAME }
+              volumeMounts:
+                - name: backup
+                  mountPath: /backup
+                  readOnly: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests: { cpu: 50m, memory: 64Mi }
+                limits:   { cpu: 500m, memory: 256Mi }
+          volumes:
+            - name: backup
+              persistentVolumeClaim:
+                claimName: backup-pvc
