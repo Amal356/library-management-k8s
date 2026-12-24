@@ -41,4 +41,4 @@ images:
     newTag: "1.0.0"
   - name: library-frontend
     newName: ghcr.io/GITHUB_USER/library-frontend
-    newTag: "1.0.0"
+    newTag: "1.0.1"

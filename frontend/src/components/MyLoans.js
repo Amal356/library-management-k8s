@@ -161,7 +161,7 @@ function MyLoans({ user }) {
                       )}
                       {(loan.current_fine > 0 || loan.fine_amount > 0) && (
                         <div className="fine-amount">
-                          <strong>Amende:</strong> {(loan.current_fine || loan.fine_amount).toFixed(2)} €
+                          <strong>Amende:</strong> {Number(loan.current_fine || loan.fine_amount).toFixed(2)} €
                         </div>
                       )}
                     </div>
