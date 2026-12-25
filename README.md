@@ -29,21 +29,27 @@ Chaque microservice possède **sa propre base** (pattern *database per service*)
 
 ## Captures d'écran
 
-**Page de connexion** (via l'Ingress Traefik, `http://192.168.56.10`)
+Application déployée sur le cluster K3S, version `1.1.0` du frontend.
+
+**Connexion** : le fond affiche les livres du catalogue
 
 ![Page de connexion](captures/01-connexion.png)
 
-**Catalogue de livres** : recherche, catégories et stock disponible
+**Accueil** : recherche, livres à rendre et derniers ajouts
 
-![Catalogue de livres](captures/05-catalogue.png)
+![Page d'accueil](captures/06-accueil.png)
 
-**Mes emprunts** : retourner ou prolonger un livre
+**Fiche d'un livre**
+
+![Fiche d'un livre](captures/07-livre.png)
+
+**Avis des lecteurs**, enregistrés dans MongoDB
+
+![Avis des lecteurs](captures/08-avis.png)
+
+**Mes emprunts** : rendre ou prolonger un livre
 
 ![Liste des emprunts](captures/02-mes-emprunts.png)
-
-**Amende calculée pour un livre rendu en retard**
-
-![Amende de 12 euros](captures/03-amende.png)
 
 **CI GitHub Actions** : construction et publication des 4 images
 
@@ -72,6 +78,19 @@ mongodb-0                       1/1     Running   k3s-agent1
 postgres-0                      1/1     Running   k3s-agent2
 user-service-8488477c75-pps8l   1/1     Running   k3s-agent1
 user-service-8488477c75-vz8lh   1/1     Running   k3s-master
+```
+
+**Un avis dans MongoDB** : `userId` vient de MongoDB, `bookId` désigne un livre de PostgreSQL
+
+```text
+{
+  _id: ObjectId('6b2ea56f28f59d7f5c87c050'),
+  userId: ObjectId('6b01c27ca3d38f01f6216aa5'),
+  bookId: 10,
+  rating: 5,
+  comment: 'excellent',
+  createdAt: ISODate('2026-12-25T17:18:39.823Z')
+}
 ```
 
 **Restauration de la sauvegarde PostgreSQL**
