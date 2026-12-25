@@ -1,149 +1,118 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import axios from 'axios';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { api, categoryLabel, plural } from '../api';
+import BookCard from './BookCard';
+import Icon from './Icon';
+import { LoadError } from './Ui';
 import '../styles/BookList.css';
 
-const API_URL = process.env.REACT_APP_API_URL || '';
+const LIMIT = 12;
 
-function BookList({ user }) {
-  const [books, setBooks] = useState([]);
+// Search, category and page live in the URL: the browser's Back button keeps them
+function BookList() {
+  const [params, setParams] = useSearchParams();
+  const q = params.get('q') || '';
+  const category = params.get('category') || '';
+  const page = Math.max(1, Number(params.get('page')) || 1);
+
+  const [text, setText] = useState(q);
   const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('');
-  const [pagination, setPagination] = useState({ page: 1, limit: 12, total: 0, pages: 1 });
+  const [result, setResult] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const request = useRef(0);
+
+  const update = useCallback((changes) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      Object.entries(changes).forEach(([key, value]) => (value ? next.set(key, value) : next.delete(key)));
+      return next;
+    }, { replace: 'q' in changes });
+  }, [setParams]);
 
   useEffect(() => {
-    fetchCategories();
+    api.get('/categories').then((res) => setCategories(res.data)).catch(() => {});
   }, []);
 
+  useEffect(() => { setText(q); }, [q]);
+
+  // Waits until typing stops before searching
   useEffect(() => {
-    fetchBooks();
-  }, [pagination.page, selectedCategory, searchTerm]);
+    if (text.trim() === q) return undefined;
+    const timer = setTimeout(() => update({ q: text.trim(), page: '' }), 300);
+    return () => clearTimeout(timer);
+  }, [text, q, update]);
 
-  const fetchCategories = async () => {
+  const load = useCallback(async () => {
+    const current = ++request.current;
+    setFailed(false);
     try {
-      const response = await axios.get(`${API_URL}/api/categories`);
-      setCategories(response.data);
-    } catch (error) {
-      console.error('Failed to fetch categories:', error);
+      const { data } = await api.get('/books', {
+        params: { page, limit: LIMIT, category: category || undefined, search: q || undefined }
+      });
+      if (current === request.current) setResult(data);
+    } catch {
+      if (current === request.current) setFailed(true);
     }
-  };
+  }, [page, category, q]);
+  useEffect(() => { load(); }, [load]);
 
-  const fetchBooks = async () => {
-    setLoading(true);
-    try {
-      const params = {
-        page: pagination.page,
-        limit: pagination.limit
-      };
-
-      if (selectedCategory) params.category = selectedCategory;
-      if (searchTerm) params.search = searchTerm;
-
-      const response = await axios.get(`${API_URL}/api/books`, { params });
-      setBooks(response.data.books);
-      setPagination(prev => ({ ...prev, ...response.data.pagination }));
-    } catch (error) {
-      console.error('Failed to fetch books:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSearch = (e) => {
-    setSearchTerm(e.target.value);
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
-
-  const handleCategoryFilter = (e) => {
-    setSelectedCategory(e.target.value);
-    setPagination(prev => ({ ...prev, page: 1 }));
-  };
+  const { books = [], pagination = { total: 0, pages: 1 } } = result || {};
 
   return (
-    <div className="book-list-container">
-      <div className="page-header">
-        <h1>📚 Catalogue de Livres</h1>
-        <p>Explorez notre collection de {pagination.total} livres</p>
+    <>
+      <div className="catalogue-head">
+        <h1>Catalogue</h1>
+        <div className="searchbar" role="search">
+          <Icon name="search" />
+          <input type="search" aria-label="Rechercher dans le catalogue" placeholder="Titre, auteur, ISBN"
+            value={text} onChange={(e) => setText(e.target.value)} />
+        </div>
       </div>
 
-      <div className="filters">
-        <input
-          type="text"
-          placeholder="Rechercher par titre, auteur ou ISBN..."
-          value={searchTerm}
-          onChange={handleSearch}
-          className="search-input"
-        />
-        <select value={selectedCategory} onChange={handleCategoryFilter} className="category-select">
-          <option value="">Toutes les catégories</option>
-          {categories.map(cat => (
-            <option key={cat.id} value={cat.name}>{cat.name}</option>
+      <div className="catalogue">
+        <nav className="categories" aria-label="Catégories">
+          <button type="button" aria-pressed={!category} onClick={() => update({ category: '', page: '' })}>Toutes</button>
+          {categories.map((cat) => (
+            <button type="button" key={cat.id} aria-pressed={category === cat.name}
+              onClick={() => update({ category: cat.name, page: '' })}>
+              {categoryLabel(cat.name)}
+            </button>
           ))}
-        </select>
+        </nav>
+
+        <div className="results">
+          {failed ? <LoadError text="Le catalogue ne répond pas." onRetry={load} /> : !result ? (
+            <p className="loading" role="status">Chargement du catalogue…</p>
+          ) : books.length === 0 ? (
+            <div className="empty">
+              <h2>{q ? `Aucun livre pour « ${q} »` : 'Aucun livre dans cette catégorie'}</h2>
+              <p>{q ? "Vérifiez l'orthographe, ou cherchez par auteur." : 'Regardez les autres catégories du catalogue.'}</p>
+              <button type="button" className="btn btn-primary" onClick={() => { setText(''); setParams({}); }}>
+                Voir tout le catalogue
+              </button>
+            </div>
+          ) : (
+            <>
+              <p className="results-count" role="status">
+                {plural(pagination.total, 'livre', 'livres')}{q && ` pour « ${q} »`}
+              </p>
+              <div className="books-grid">
+                {books.map((book) => <BookCard key={book.id} book={book} />)}
+              </div>
+              {pagination.pages > 1 && (
+                <nav className="pagination" aria-label="Pages">
+                  <button type="button" className="btn btn-quiet" disabled={page <= 1}
+                    onClick={() => update({ page: String(page - 1) })}><Icon name="back" size={18} /> Précédent</button>
+                  <span>Page {page} sur {pagination.pages}</span>
+                  <button type="button" className="btn btn-quiet" disabled={page >= pagination.pages}
+                    onClick={() => update({ page: String(page + 1) })}>Suivant <Icon name="next" size={18} /></button>
+                </nav>
+              )}
+            </>
+          )}
+        </div>
       </div>
-
-      {loading ? (
-        <div className="loading">Chargement...</div>
-      ) : (
-        <>
-          <div className="books-grid">
-            {books.map(book => (
-              <Link to={`/books/${book.id}`} key={book.id} className="book-card">
-                <div className="book-cover">
-                  {book.cover_image ? (
-                    <img src={book.cover_image} alt={book.title} />
-                  ) : (
-                    <div className="book-cover-placeholder">📖</div>
-                  )}
-                </div>
-                <div className="book-info">
-                  <h3>{book.title}</h3>
-                  <p className="book-author">{book.author}</p>
-                  <p className="book-category">{book.category}</p>
-                  <div className="book-availability">
-                    {book.available > 0 ? (
-                      <span className="available">✓ Disponible ({book.available})</span>
-                    ) : (
-                      <span className="unavailable">✗ Indisponible</span>
-                    )}
-                  </div>
-                </div>
-              </Link>
-            ))}
-          </div>
-
-          {books.length === 0 && (
-            <div className="no-results">
-              Aucun livre trouvé. Essayez une autre recherche.
-            </div>
-          )}
-
-          {pagination.pages > 1 && (
-            <div className="pagination">
-              <button
-                onClick={() => setPagination(prev => ({ ...prev, page: prev.page - 1 }))}
-                disabled={pagination.page === 1}
-                className="btn-page"
-              >
-                ← Précédent
-              </button>
-              <span className="page-info">
-                Page {pagination.page} sur {pagination.pages}
-              </span>
-              <button
-                onClick={() => setPagination(prev => ({ ...prev, page: prev.page + 1 }))}
-                disabled={pagination.page === pagination.pages}
-                className="btn-page"
-              >
-                Suivant →
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+    </>
   );
 }
 

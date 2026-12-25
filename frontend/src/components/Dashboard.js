@@ -1,199 +1,102 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, displayName, dueText, formatDate, formatMoney, isOverdue, plural } from '../api';
+import { LoadError } from './Ui';
 import '../styles/Dashboard.css';
 
-const API_URL = process.env.REACT_APP_API_URL || '';
+function Dashboard() {
+  const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false);
 
-function Dashboard({ user }) {
-  const [bookStats, setBookStats] = useState(null);
-  const [loanStats, setLoanStats] = useState(null);
-  const [overdueLoans, setOverdueLoans] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchStats();
-  }, []);
-
-  const fetchStats = async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
+    setFailed(false);
     try {
-      const [booksRes, loansRes, overdueRes] = await Promise.all([
-        axios.get(`${API_URL}/api/books/stats/summary`),
-        axios.get(`${API_URL}/api/loans/stats/summary`),
-        axios.get(`${API_URL}/api/loans/status/overdue`)
+      const [bookStats, loanStats, loans, overdue, books, users] = await Promise.all([
+        api.get('/books/stats/summary'),
+        api.get('/loans/stats/summary'),
+        api.get('/loans', { params: { status: 'active', limit: 100 } }),
+        api.get('/loans/status/overdue'),
+        api.get('/books', { params: { limit: 1000 } }),
+        api.get('/users').catch(() => ({ data: [] })) // names only: the page works without them
       ]);
-
-      setBookStats(booksRes.data);
-      setLoanStats(loansRes.data);
-      setOverdueLoans(overdueRes.data);
-    } catch (error) {
-      console.error('Failed to fetch stats:', error);
-    } finally {
-      setLoading(false);
+      setData({
+        bookStats: bookStats.data,
+        loanStats: loanStats.data,
+        loans: [...loans.data].sort((a, b) => new Date(a.due_date) - new Date(b.due_date)),
+        fines: Object.fromEntries(overdue.data.map((loan) => [loan.id, loan.current_fine])),
+        titles: Object.fromEntries(books.data.books.map((book) => [book.id, book.title])),
+        readers: Object.fromEntries(users.data.map((u) => [
+          u._id, u.firstName ? `${u.firstName} ${u.lastName || ''}`.trim() : displayName(u.username)
+        ]))
+      });
+    } catch {
+      setFailed(true);
     }
-  };
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('fr-FR', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric'
-    });
-  };
+  if (failed) return <LoadError text="Les chiffres n'ont pas pu être chargés." onRetry={load} />;
+  if (!data) return <p className="loading" role="status">Chargement des chiffres…</p>;
 
-  if (loading) {
-    return <div className="loading">Chargement...</div>;
-  }
+  const { bookStats, loanStats, loans, fines, titles, readers } = data;
+  const copies = Number(bookStats.total_copies || 0);
+  const out = Number(bookStats.borrowed_copies || 0);
+  const late = Number(loanStats.overdue_loans || 0);
+  const share = copies ? (out / copies) * 100 : 0;
+  const duration = Number(loanStats.avg_loan_duration_days || 0);
 
   return (
-    <div className="dashboard-container">
-      <div className="page-header">
-        <h1>📊 Dashboard Administrateur</h1>
-        <p>Vue d'ensemble de la bibliothèque</p>
-      </div>
-
-      <div className="stats-grid">
-        {bookStats && (
-          <>
-            <div className="stat-card">
-              <div className="stat-icon">📚</div>
-              <div className="stat-content">
-                <h3>{bookStats.total_books}</h3>
-                <p>Livres uniques</p>
-              </div>
-            </div>
-
-            <div className="stat-card">
-              <div className="stat-icon">📖</div>
-              <div className="stat-content">
-                <h3>{bookStats.total_copies}</h3>
-                <p>Exemplaires totaux</p>
-              </div>
-            </div>
-
-            <div className="stat-card success">
-              <div className="stat-icon">✅</div>
-              <div className="stat-content">
-                <h3>{bookStats.available_copies}</h3>
-                <p>Disponibles</p>
-              </div>
-            </div>
-
-            <div className="stat-card warning">
-              <div className="stat-icon">📤</div>
-              <div className="stat-content">
-                <h3>{bookStats.borrowed_copies}</h3>
-                <p>Empruntés</p>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      <div className="stats-grid">
-        {loanStats && (
-          <>
-            <div className="stat-card">
-              <div className="stat-icon">📋</div>
-              <div className="stat-content">
-                <h3>{loanStats.total_loans}</h3>
-                <p>Emprunts totaux</p>
-              </div>
-            </div>
-
-            <div className="stat-card info">
-              <div className="stat-icon">🔄</div>
-              <div className="stat-content">
-                <h3>{loanStats.active_loans}</h3>
-                <p>En cours</p>
-              </div>
-            </div>
-
-            <div className="stat-card danger">
-              <div className="stat-icon">⚠️</div>
-              <div className="stat-content">
-                <h3>{loanStats.overdue_loans}</h3>
-                <p>En retard</p>
-              </div>
-            </div>
-
-            <div className="stat-card">
-              <div className="stat-icon">💰</div>
-              <div className="stat-content">
-                <h3>{parseFloat(loanStats.total_fines_collected || 0).toFixed(2)} €</h3>
-                <p>Amendes collectées</p>
-              </div>
-            </div>
-          </>
-        )}
-      </div>
-
-      {overdueLoans.length > 0 && (
-        <div className="overdue-section">
-          <h2>⚠️ Emprunts en retard ({overdueLoans.length})</h2>
-          <div className="overdue-list">
-            {overdueLoans.slice(0, 10).map(loan => (
-              <div key={loan.id} className="overdue-card">
-                <div className="overdue-info">
-                  <strong>Livre ID:</strong> {loan.book_id}
-                  <br />
-                  <strong>Utilisateur:</strong> {loan.user_id}
-                  <br />
-                  <strong>Date d'échéance:</strong> {formatDate(loan.due_date)}
-                  <br />
-                  <strong>Jours de retard:</strong> {loan.days_overdue}
-                  <br />
-                  <strong>Amende:</strong> {loan.current_fine.toFixed(2)} €
-                </div>
-              </div>
-            ))}
+    <>
+      <h1>Gestion</h1>
+      <div className="board">
+        <section className="board-stock">
+          <h2>{plural(out, 'exemplaire emprunté', 'exemplaires empruntés')} sur {copies}</h2>
+          <div className="meter" role="img" aria-label={`${share.toFixed(0)} % des exemplaires sont empruntés`}>
+            <span style={{ width: `${share}%` }} />
           </div>
+          <dl className="figures">
+            <div><dt>Titres</dt><dd>{bookStats.total_books}</dd></div>
+            <div><dt>Auteurs</dt><dd>{bookStats.total_authors}</dd></div>
+            <div><dt>Exemplaires en rayon</dt><dd>{bookStats.available_copies || 0}</dd></div>
+          </dl>
+        </section>
+        <section className={`board-late ${late ? 'is-late' : ''}`}>
+          <h2>{late ? `${plural(late, 'livre', 'livres')} en retard` : 'Aucun retard'}</h2>
+          <dl className="figures">
+            <div><dt>Amendes en cours</dt><dd>{formatMoney(loanStats.current_overdue_fines)}</dd></div>
+            <div><dt>Amendes des livres rendus</dt><dd>{formatMoney(loanStats.total_fines_collected)}</dd></div>
+          </dl>
+        </section>
+      </div>
+
+      <div className="section-head">
+        <h2>Emprunts en cours</h2>
+        <p>
+          {plural(Number(loanStats.total_loans), 'emprunt', 'emprunts')} depuis le début
+          {duration > 0 && `, durée moyenne ${duration.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} jours`}
+        </p>
+      </div>
+      {loans.length === 0 ? (
+        <div className="empty"><h2>Tous les livres sont rendus</h2><p>Les prochains emprunts apparaîtront ici.</p></div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead><tr><th>Livre</th><th>Lecteur</th><th>Emprunté le</th><th>Retour</th><th className="num">Amende</th></tr></thead>
+            <tbody>
+              {loans.map((loan) => (
+                <tr key={loan.id}>
+                  <td><Link to={`/books/${loan.book_id}`}>{titles[loan.book_id] || `Livre n° ${loan.book_id}`}</Link></td>
+                  <td>{readers[loan.user_id] || 'Lecteur inconnu'}</td>
+                  <td>{formatDate(loan.borrow_date)}</td>
+                  <td><span className={`status ${isOverdue(loan) ? 'status-late' : ''}`}>{dueText(loan)}</span></td>
+                  <td className="num">{fines[loan.id] ? formatMoney(fines[loan.id]) : 'Aucune'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       )}
-
-      <div className="additional-stats">
-        {bookStats && (
-          <div className="info-card">
-            <h3>📚 Informations sur le catalogue</h3>
-            <ul>
-              <li>
-                <strong>{bookStats.total_categories}</strong> catégories
-              </li>
-              <li>
-                <strong>{bookStats.total_authors}</strong> auteurs différents
-              </li>
-              <li>
-                <strong>
-                  {((bookStats.borrowed_copies / bookStats.total_copies) * 100).toFixed(1)}%
-                </strong>{' '}
-                taux d'utilisation
-              </li>
-            </ul>
-          </div>
-        )}
-
-        {loanStats && loanStats.avg_loan_duration_days && (
-          <div className="info-card">
-            <h3>📊 Statistiques d'emprunt</h3>
-            <ul>
-              <li>
-                <strong>{parseFloat(loanStats.avg_loan_duration_days).toFixed(1)} jours</strong>{' '}
-                durée moyenne d'emprunt
-              </li>
-              <li>
-                <strong>{loanStats.returned_loans}</strong> emprunts retournés
-              </li>
-              {loanStats.current_overdue_fines > 0 && (
-                <li>
-                  <strong>{loanStats.current_overdue_fines.toFixed(2)} €</strong>{' '}
-                  amendes en attente
-                </li>
-              )}
-            </ul>
-          </div>
-        )}
-      </div>
-    </div>
+    </>
   );
 }
 

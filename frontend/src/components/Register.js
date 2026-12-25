@@ -1,131 +1,60 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import { api, errorText } from '../api';
+import AuthLayout from './AuthLayout';
 
-const API_URL = process.env.REACT_APP_API_URL || '';
+const EMPTY = { username: '', email: '', password: '', confirmPassword: '', firstName: '', lastName: '', phone: '' };
 
 function Register({ onRegister }) {
-  const [formData, setFormData] = useState({
-    username: '',
-    email: '',
-    password: '',
-    confirmPassword: '',
-    firstName: '',
-    lastName: '',
-    phone: ''
-  });
+  const [form, setForm] = useState(EMPTY);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value
-    });
-  };
+  const field = (name) => ({
+    name, value: form[name], onChange: (e) => setForm({ ...form, [name]: e.target.value })
+  });
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-
-    if (formData.password !== formData.confirmPassword) {
-      setError('Les mots de passe ne correspondent pas');
+    if (form.password !== form.confirmPassword) {
+      setError('Les deux mots de passe sont différents.');
       return;
     }
-
     setLoading(true);
-
     try {
-      const { confirmPassword, ...dataToSend } = formData;
-      const response = await axios.post(`${API_URL}/api/users/register`, dataToSend);
-      onRegister(response.data.token, response.data.user);
+      const { confirmPassword, ...payload } = form;
+      const { data } = await api.post('/users/register', payload);
+      onRegister(data.token, data.user);
     } catch (err) {
-      setError(err.response?.data?.error || 'Registration failed');
-    } finally {
+      setError(errorText(err, "Le compte n'a pas pu être créé. Réessayez dans un instant."));
       setLoading(false);
     }
   };
 
   return (
-    <div className="auth-container">
-      <h2>📝 Inscription</h2>
-      {error && <div className="error-message">{error}</div>}
+    <AuthLayout title="Créer un compte">
+      {error && <div className="form-error" role="alert">{error}</div>}
       <form onSubmit={handleSubmit}>
-        <div className="form-group">
-          <label>Nom d'utilisateur *</label>
-          <input
-            type="text"
-            name="username"
-            value={formData.username}
-            onChange={handleChange}
-            required
-          />
+        <div className="field-row">
+          <label className="field">Prénom<input type="text" autoComplete="given-name" {...field('firstName')} /></label>
+          <label className="field">Nom<input type="text" autoComplete="family-name" {...field('lastName')} /></label>
         </div>
-        <div className="form-group">
-          <label>Email *</label>
-          <input
-            type="email"
-            name="email"
-            value={formData.email}
-            onChange={handleChange}
-            required
-          />
+        <label className="field">Nom d'utilisateur
+          <input type="text" autoComplete="username" required {...field('username')} />
+          <small>Visible par les autres lecteurs à côté de vos avis.</small>
+        </label>
+        <label className="field">E-mail<input type="email" autoComplete="email" required {...field('email')} /></label>
+        <label className="field">Téléphone (facultatif)<input type="tel" autoComplete="tel" {...field('phone')} /></label>
+        <div className="field-row">
+          <label className="field">Mot de passe<input type="password" autoComplete="new-password" required {...field('password')} /></label>
+          <label className="field">Confirmation<input type="password" autoComplete="new-password" required {...field('confirmPassword')} /></label>
         </div>
-        <div className="form-group">
-          <label>Prénom</label>
-          <input
-            type="text"
-            name="firstName"
-            value={formData.firstName}
-            onChange={handleChange}
-          />
-        </div>
-        <div className="form-group">
-          <label>Nom</label>
-          <input
-            type="text"
-            name="lastName"
-            value={formData.lastName}
-            onChange={handleChange}
-          />
-        </div>
-        <div className="form-group">
-          <label>Téléphone</label>
-          <input
-            type="tel"
-            name="phone"
-            value={formData.phone}
-            onChange={handleChange}
-          />
-        </div>
-        <div className="form-group">
-          <label>Mot de passe *</label>
-          <input
-            type="password"
-            name="password"
-            value={formData.password}
-            onChange={handleChange}
-            required
-          />
-        </div>
-        <div className="form-group">
-          <label>Confirmer le mot de passe *</label>
-          <input
-            type="password"
-            name="confirmPassword"
-            value={formData.confirmPassword}
-            onChange={handleChange}
-            required
-          />
-        </div>
-        <button type="submit" className="btn-submit" disabled={loading}>
-          {loading ? 'Inscription...' : 'S\'inscrire'}
+        <button type="submit" className="btn btn-primary btn-wide" disabled={loading}>
+          {loading ? 'Création…' : 'Créer mon compte'}
         </button>
       </form>
-      <div className="auth-link">
-        Déjà un compte ? <Link to="/login">Se connecter</Link>
-      </div>
-    </div>
+      <p className="auth-switch">Déjà un compte ? <Link to="/login">Se connecter</Link></p>
+    </AuthLayout>
   );
 }
 

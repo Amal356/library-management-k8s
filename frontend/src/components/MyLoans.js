@@ -1,195 +1,126 @@
-import React, { useState, useEffect } from 'react';
-import axios from 'axios';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, dueText, errorText, formatDate, formatMoney, isOverdue } from '../api';
+import Cover from './Cover';
+import { ConfirmDialog, LoadError, useToast } from './Ui';
 import '../styles/MyLoans.css';
 
-const API_URL = process.env.REACT_APP_API_URL || '';
+const TABS = [['active', 'En cours'], ['returned', 'Rendus'], ['', 'Tous']];
 
 function MyLoans({ user }) {
-  const [loans, setLoans] = useState([]);
+  const toast = useToast();
   const [filter, setFilter] = useState('active');
-  const [loading, setLoading] = useState(true);
-  const [message, setMessage] = useState({ type: '', text: '' });
+  const [loans, setLoans] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [pending, setPending] = useState(null); // { type: 'return' | 'extend', loan }
+  const [busy, setBusy] = useState(false);
+  const request = useRef(0);
 
-  useEffect(() => {
-    fetchLoans();
-  }, [filter]);
-
-  const fetchLoans = async () => {
-    setLoading(true);
+  const load = useCallback(async () => {
+    const current = ++request.current;
+    setFailed(false);
     try {
-      const params = filter ? { status: filter } : {};
-      const response = await axios.get(`${API_URL}/api/loans/user/${user.id}`, { params });
-      setLoans(response.data);
-    } catch (error) {
-      console.error('Failed to fetch loans:', error);
-      setMessage({ type: 'error', text: 'Erreur lors du chargement des emprunts' });
-    } finally {
-      setLoading(false);
+      const { data } = await api.get(`/loans/user/${user.id}`);
+      if (current === request.current) setLoans(data);
+    } catch {
+      if (current === request.current) setFailed(true);
     }
-  };
+  }, [user.id]);
+  useEffect(() => { load(); }, [load]);
 
-  const handleReturn = async (loanId) => {
-    if (!window.confirm('Confirmer le retour de ce livre ?')) return;
-
+  const handleConfirm = async () => {
+    const { type, loan } = pending;
+    const title = loan.book?.title || 'Le livre';
+    setBusy(true);
     try {
-      const token = localStorage.getItem('token');
-      await axios.patch(
-        `${API_URL}/api/loans/${loanId}/return`,
-        {},
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      setMessage({ type: 'success', text: 'Livre retourné avec succès !' });
-      fetchLoans();
+      if (type === 'return') {
+        const { data } = await api.patch(`/loans/${loan.id}/return`, {});
+        toast(Number(data.fine_amount) > 0
+          ? `« ${title} » est rendu. Amende : ${formatMoney(data.fine_amount)}.`
+          : `« ${title} » est rendu.`);
+      } else {
+        const { data } = await api.patch(`/loans/${loan.id}/extend`, { days: 7 });
+        toast(`« ${title} » est prolongé jusqu'au ${formatDate(data.due_date)}.`);
+      }
+      await load();
     } catch (error) {
-      setMessage({
-        type: 'error',
-        text: error.response?.data?.error || 'Échec du retour'
-      });
+      toast(errorText(error, "L'opération n'a pas abouti. Réessayez."), 'error');
     }
+    setBusy(false);
+    setPending(null);
   };
 
-  const handleExtend = async (loanId) => {
-    if (!window.confirm('Prolonger l\'emprunt de 7 jours ?')) return;
-
-    try {
-      const token = localStorage.getItem('token');
-      await axios.patch(
-        `${API_URL}/api/loans/${loanId}/extend`,
-        { days: 7 },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      setMessage({ type: 'success', text: 'Emprunt prolongé de 7 jours !' });
-      fetchLoans();
-    } catch (error) {
-      setMessage({
-        type: 'error',
-        text: error.response?.data?.error || 'Échec de la prolongation'
-      });
-    }
-  };
-
-  const formatDate = (dateString) => {
-    return new Date(dateString).toLocaleDateString('fr-FR', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric'
-    });
-  };
-
-  const isOverdue = (dueDate) => {
-    return new Date(dueDate) < new Date();
-  };
+  const count = (status) => (loans || []).filter((loan) => !status || loan.status === status).length;
+  const shown = (loans || []).filter((loan) => !filter || loan.status === filter);
 
   return (
-    <div className="my-loans-container">
-      <div className="page-header">
-        <h1>📖 Mes Emprunts</h1>
-        <p>Gérez vos livres empruntés</p>
+    <>
+      <h1>Mes emprunts</h1>
+      <div className="tabs" role="group" aria-label="Filtrer les emprunts">
+        {TABS.map(([value, label]) => (
+          <button type="button" key={label} aria-pressed={filter === value} onClick={() => setFilter(value)}>
+            {label}{loans && <span>{count(value)}</span>}
+          </button>
+        ))}
       </div>
 
-      {message.text && (
-        <div className={`message ${message.type}`}>
-          {message.text}
-          <button onClick={() => setMessage({ type: '', text: '' })}>×</button>
+      {failed ? <LoadError text="Vos emprunts n'ont pas pu être chargés." onRetry={load} /> : !loans ? (
+        <p className="loading" role="status">Chargement de vos emprunts…</p>
+      ) : shown.length === 0 ? (
+        <div className="empty">
+          <h2>{filter === 'active' ? "Vous n'avez aucun livre en ce moment" : filter === 'returned' ? "Vous n'avez encore rendu aucun livre" : "Vous n'avez encore rien emprunté"}</h2>
+          <p>Vos emprunts apparaîtront ici avec leur date de retour.</p>
+          <Link to="/books" className="btn btn-primary">Choisir un livre</Link>
         </div>
-      )}
-
-      <div className="filter-tabs">
-        <button
-          className={filter === 'active' ? 'active' : ''}
-          onClick={() => setFilter('active')}
-        >
-          En cours
-        </button>
-        <button
-          className={filter === 'returned' ? 'active' : ''}
-          onClick={() => setFilter('returned')}
-        >
-          Retournés
-        </button>
-        <button
-          className={filter === '' ? 'active' : ''}
-          onClick={() => setFilter('')}
-        >
-          Tous
-        </button>
-      </div>
-
-      {loading ? (
-        <div className="loading">Chargement...</div>
       ) : (
-        <>
-          {loans.length === 0 ? (
-            <div className="no-loans">
-              <p>Vous n'avez aucun emprunt {filter === 'active' ? 'en cours' : filter === 'returned' ? 'retourné' : ''}.</p>
-            </div>
-          ) : (
-            <div className="loans-list">
-              {loans.map(loan => (
-                <div key={loan.id} className="loan-card">
-                  <div className="loan-book-info">
-                    <div className="loan-book-cover">
-                      {loan.book?.cover_image ? (
-                        <img src={loan.book.cover_image} alt={loan.book?.title} />
-                      ) : (
-                        <div className="loan-book-placeholder">📖</div>
-                      )}
-                    </div>
-                    <div className="loan-details">
-                      <h3>{loan.book?.title || 'Livre inconnu'}</h3>
-                      <p className="loan-author">{loan.book?.author}</p>
-                      <div className="loan-dates">
-                        <div>
-                          <strong>Emprunté le:</strong> {formatDate(loan.borrow_date)}
-                        </div>
-                        <div className={isOverdue(loan.due_date) && loan.status === 'active' ? 'overdue' : ''}>
-                          <strong>Date de retour:</strong> {formatDate(loan.due_date)}
-                          {isOverdue(loan.due_date) && loan.status === 'active' && (
-                            <span className="overdue-badge">⚠️ En retard</span>
-                          )}
-                        </div>
-                        {loan.return_date && (
-                          <div>
-                            <strong>Retourné le:</strong> {formatDate(loan.return_date)}
-                          </div>
-                        )}
-                      </div>
-                      {loan.extended && (
-                        <div className="extended-badge">✓ Prolongé</div>
-                      )}
-                      {(loan.current_fine > 0 || loan.fine_amount > 0) && (
-                        <div className="fine-amount">
-                          <strong>Amende:</strong> {Number(loan.current_fine || loan.fine_amount).toFixed(2)} €
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
+        <ul className="loans">
+          {shown.map((loan) => {
+            const late = isOverdue(loan);
+            const fine = Number(loan.current_fine || loan.fine_amount || 0);
+            return (
+              <li key={loan.id} className="loan">
+                <Cover book={loan.book} className="cover-small" />
+                <div className="loan-info">
+                  <h2><Link to={`/books/${loan.book_id}`}>{loan.book?.title || 'Livre inconnu'}</Link></h2>
+                  <p>{loan.book?.author}</p>
+                  <dl>
+                    <div><dt>Emprunté le</dt><dd>{formatDate(loan.borrow_date)}</dd></div>
+                    <div><dt>À rendre avant le</dt><dd>{formatDate(loan.due_date)}{loan.extended && ' (prolongé)'}</dd></div>
+                    {loan.return_date && <div><dt>Rendu le</dt><dd>{formatDate(loan.return_date)}</dd></div>}
+                  </dl>
+                </div>
+                <div className="loan-side">
+                  <span className={`status ${loan.status === 'returned' ? 'status-done' : late ? 'status-late' : ''}`}>
+                    {loan.status === 'returned' ? 'Rendu' : dueText(loan)}
+                  </span>
+                  {fine > 0 && <span className="fine">Amende : {formatMoney(fine)}</span>}
                   {loan.status === 'active' && (
                     <div className="loan-actions">
-                      <button onClick={() => handleReturn(loan.id)} className="btn-return">
-                        ✓ Retourner
-                      </button>
                       {!loan.extended && (
-                        <button onClick={() => handleExtend(loan.id)} className="btn-extend">
-                          ⏰ Prolonger
-                        </button>
+                        <button type="button" className="btn btn-quiet" onClick={() => setPending({ type: 'extend', loan })}>Prolonger</button>
                       )}
+                      <button type="button" className="btn btn-primary" onClick={() => setPending({ type: 'return', loan })}>Rendre</button>
                     </div>
                   )}
-
-                  {loan.status === 'returned' && (
-                    <div className="loan-status returned">✓ Retourné</div>
-                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </>
+              </li>
+            );
+          })}
+        </ul>
       )}
-    </div>
+
+      {pending && (
+        <ConfirmDialog busy={busy} onCancel={() => setPending(null)} onConfirm={handleConfirm}
+          title={pending.type === 'return' ? 'Rendre ce livre ?' : 'Prolonger de 7 jours ?'}
+          action={pending.type === 'return' ? 'Rendre' : 'Prolonger'}>
+          <p><strong>{pending.loan.book?.title}</strong></p>
+          {pending.type === 'extend' && <p>Un emprunt ne peut être prolongé qu'une seule fois.</p>}
+          {pending.type === 'return' && Number(pending.loan.current_fine) > 0 && (
+            <p>Ce livre est en retard : une amende de {formatMoney(pending.loan.current_fine)} sera enregistrée.</p>
+          )}
+        </ConfirmDialog>
+      )}
+    </>
   );
 }
 

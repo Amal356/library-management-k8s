@@ -1,155 +1,110 @@
-import React, { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import axios from 'axios';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { api, categoryLabel, dueText, errorText, languageLabel, plural } from '../api';
+import Cover from './Cover';
+import Icon from './Icon';
+import Reviews from './Reviews';
+import { LoadError, useToast } from './Ui';
 import '../styles/BookDetail.css';
-
-const API_URL = process.env.REACT_APP_API_URL || '';
 
 function BookDetail({ user }) {
   const { id } = useParams();
-  const navigate = useNavigate();
+  const toast = useToast();
   const [book, setBook] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loan, setLoan] = useState(null);
+  const [status, setStatus] = useState('loading');
   const [borrowing, setBorrowing] = useState(false);
-  const [message, setMessage] = useState({ type: '', text: '' });
 
-  useEffect(() => {
-    fetchBook();
-  }, [id]);
-
-  const fetchBook = async () => {
+  const load = useCallback(async () => {
     try {
-      const response = await axios.get(`${API_URL}/api/books/${id}`);
-      setBook(response.data);
+      const [bookRes, loansRes] = await Promise.all([
+        api.get(`/books/${id}`),
+        api.get(`/loans/user/${user.id}`, { params: { status: 'active' } }).catch(() => ({ data: [] }))
+      ]);
+      setBook(bookRes.data);
+      setLoan(loansRes.data.find((item) => item.book_id === bookRes.data.id) || null);
+      setStatus('ready');
     } catch (error) {
-      console.error('Failed to fetch book:', error);
-      setMessage({ type: 'error', text: 'Livre introuvable' });
-    } finally {
-      setLoading(false);
+      setStatus(error.response?.status === 404 ? 'missing' : 'failed');
     }
-  };
+  }, [id, user.id]);
+  useEffect(() => { setStatus('loading'); load(); }, [load]);
 
   const handleBorrow = async () => {
-    if (!user) return;
-
     setBorrowing(true);
-    setMessage({ type: '', text: '' });
-
     try {
-      const token = localStorage.getItem('token');
-      await axios.post(
-        `${API_URL}/api/loans`,
-        { userId: user.id, bookId: book.id },
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      setMessage({ type: 'success', text: 'Livre emprunté avec succès !' });
-      setTimeout(() => navigate('/my-loans'), 2000);
+      await api.post('/loans', { userId: user.id, bookId: book.id });
+      toast(`« ${book.title} » est à vous pour 14 jours.`);
     } catch (error) {
-      setMessage({
-        type: 'error',
-        text: error.response?.data?.error || 'Échec de l\'emprunt'
-      });
-    } finally {
-      setBorrowing(false);
+      toast(errorText(error, "L'emprunt n'a pas été enregistré. Réessayez."), 'error');
     }
+    await load();
+    setBorrowing(false);
   };
 
-  if (loading) {
-    return <div className="loading">Chargement...</div>;
+  if (status === 'loading') return <p className="loading" role="status">Chargement du livre…</p>;
+  if (status === 'failed') return <LoadError text="Ce livre n'a pas pu être chargé." onRetry={load} />;
+  if (status === 'missing') {
+    return (
+      <div className="empty">
+        <h2>Ce livre n'est pas dans le catalogue</h2>
+        <p>Il a peut-être été retiré.</p>
+        <Link to="/books" className="btn btn-primary">Voir le catalogue</Link>
+      </div>
+    );
   }
 
-  if (!book) {
-    return <div className="error">Livre introuvable</div>;
-  }
+  const facts = [
+    ['Éditeur', book.publisher], ['Année', book.publication_year], ['Pages', book.pages],
+    ['Langue', languageLabel(book.language)], ['ISBN', book.isbn], ['Emplacement', book.location]
+  ].filter(([, value]) => value);
 
   return (
-    <div className="book-detail-container">
-      <button onClick={() => navigate('/books')} className="btn-back">
-        ← Retour à la liste
-      </button>
-
-      {message.text && (
-        <div className={`message ${message.type}`}>{message.text}</div>
-      )}
-
-      <div className="book-detail">
-        <div className="book-detail-cover">
-          {book.cover_image ? (
-            <img src={book.cover_image} alt={book.title} />
-          ) : (
-            <div className="book-detail-placeholder">📖</div>
-          )}
-        </div>
-
-        <div className="book-detail-info">
+    <>
+      <Link to="/books" className="back"><Icon name="back" size={18} /> Catalogue</Link>
+      <article className="detail">
+        <Cover book={book} className="cover-large" />
+        <div className="detail-main">
           <h1>{book.title}</h1>
-          <h2>par {book.author}</h2>
-
-          <div className="book-meta">
-            <div className="meta-item">
-              <strong>ISBN:</strong> {book.isbn}
-            </div>
-            <div className="meta-item">
-              <strong>Catégorie:</strong> {book.category}
-            </div>
-            {book.publisher && (
-              <div className="meta-item">
-                <strong>Éditeur:</strong> {book.publisher}
-              </div>
-            )}
-            {book.publication_year && (
-              <div className="meta-item">
-                <strong>Année:</strong> {book.publication_year}
-              </div>
-            )}
-            {book.language && (
-              <div className="meta-item">
-                <strong>Langue:</strong> {book.language}
-              </div>
-            )}
-            {book.pages && (
-              <div className="meta-item">
-                <strong>Pages:</strong> {book.pages}
-              </div>
-            )}
-            {book.location && (
-              <div className="meta-item">
-                <strong>Emplacement:</strong> {book.location}
-              </div>
-            )}
-          </div>
-
-          <div className="book-availability-section">
-            <div className="availability-info">
-              <strong>Disponibilité:</strong>
-              <span className={book.available > 0 ? 'available' : 'unavailable'}>
-                {book.available > 0
-                  ? `${book.available} exemplaire(s) disponible(s) sur ${book.quantity}`
-                  : 'Aucun exemplaire disponible'}
-              </span>
-            </div>
-
-            {book.available > 0 && (
-              <button
-                onClick={handleBorrow}
-                disabled={borrowing}
-                className="btn-borrow"
-              >
-                {borrowing ? 'Emprunt en cours...' : '📚 Emprunter ce livre'}
-              </button>
-            )}
-          </div>
-
-          {book.description && (
-            <div className="book-description">
-              <h3>Description</h3>
-              <p>{book.description}</p>
-            </div>
+          <p className="detail-author">{book.author}</p>
+          {book.category && (
+            <Link className="detail-cat" to={`/books?category=${encodeURIComponent(book.category)}`}>
+              {categoryLabel(book.category)}
+            </Link>
           )}
+          {book.description && <p className="detail-text">{book.description}</p>}
+          <dl className="facts">
+            {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+          </dl>
         </div>
-      </div>
-    </div>
+        <aside className="borrow">
+          {loan ? (
+            <>
+              <h2>Ce livre est chez vous</h2>
+              <p>{dueText(loan)}.</p>
+              <Link to="/my-loans" className="btn btn-primary btn-wide">Gérer mes emprunts</Link>
+            </>
+          ) : book.available > 0 ? (
+            <>
+              <h2>{plural(book.available, 'exemplaire disponible', 'exemplaires disponibles')}</h2>
+              <p>Sur {book.quantity} au total. Vous le gardez 14 jours, et vous pouvez prolonger une fois de 7 jours.</p>
+              <button type="button" className="btn btn-primary btn-wide" onClick={handleBorrow} disabled={borrowing}>
+                {borrowing ? 'Emprunt en cours…' : 'Emprunter'}
+              </button>
+            </>
+          ) : (
+            <>
+              <h2>Tous les exemplaires sont empruntés</h2>
+              <p>Revenez dans quelques jours, ou choisissez un livre proche.</p>
+              <Link to={`/books?category=${encodeURIComponent(book.category || '')}`} className="btn btn-quiet btn-wide">
+                Voir la même catégorie
+              </Link>
+            </>
+          )}
+        </aside>
+      </article>
+      <Reviews bookId={book.id} />
+    </>
   );
 }
 

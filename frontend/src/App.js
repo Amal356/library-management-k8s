@@ -1,27 +1,77 @@
-import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, Link, Navigate } from 'react-router-dom';
+import React, { Component, useEffect, useState } from 'react';
+import { BrowserRouter as Router, Routes, Route, Link, NavLink, Navigate, useLocation } from 'react-router-dom';
 import './App.css';
+import Icon, { Logo } from './components/Icon';
+import { ToastProvider } from './components/Ui';
+import Home from './components/Home';
 import Login from './components/Login';
 import Register from './components/Register';
 import BookList from './components/BookList';
 import BookDetail from './components/BookDetail';
 import MyLoans from './components/MyLoans';
 import Dashboard from './components/Dashboard';
+import { displayName } from './api';
+
+const readUser = () => {
+  try {
+    return localStorage.getItem('token') ? JSON.parse(localStorage.getItem('user')) : null;
+  } catch {
+    return null;
+  }
+};
+
+// A bug in one page shows a message instead of a blank screen
+class ErrorBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="wrap empty" role="alert">
+        <h1>Cette page n'a pas pu s'afficher</h1>
+        <p>Rechargez la page, ou revenez à l'accueil.</p>
+        <a href="/" className="btn btn-primary">Revenir à l'accueil</a>
+      </div>
+    );
+  }
+}
+
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
+  return null;
+}
+
+function Header({ user, isStaff, onLogout }) {
+  const name = user.firstName ? `${user.firstName} ${user.lastName || ''}`.trim() : displayName(user.username);
+  return (
+    <header className="topbar">
+      <div className="wrap topbar-inner">
+        <Link to="/" className="brand"><Logo /> Bibliothèque</Link>
+        <nav className="nav" aria-label="Navigation principale">
+          <NavLink to="/" end><Icon name="home" /> Accueil</NavLink>
+          <NavLink to="/books"><Icon name="books" /> Catalogue</NavLink>
+          <NavLink to="/my-loans"><Icon name="loans" /> Mes emprunts</NavLink>
+          {isStaff && <NavLink to="/dashboard"><Icon name="chart" /> Gestion</NavLink>}
+        </nav>
+        <div className="account">
+          <span className="account-name">{name}</span>
+          <button type="button" className="account-logout" onClick={onLogout} aria-label="Se déconnecter" title="Se déconnecter">
+            <Icon name="logout" />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+}
 
 function App() {
-  const [user, setUser] = useState(null);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    // Check if user is logged in
-    const token = localStorage.getItem('token');
-    const userData = localStorage.getItem('user');
-    
-    if (token && userData) {
-      setUser(JSON.parse(userData));
-    }
-    setLoading(false);
-  }, []);
+  const [user, setUser] = useState(readUser);
+  const isStaff = user?.role === 'admin' || user?.role === 'librarian';
 
   const handleLogin = (token, userData) => {
     localStorage.setItem('token', token);
@@ -35,97 +85,35 @@ function App() {
     setUser(null);
   };
 
-  if (loading) {
-    return <div className="loading">Chargement...</div>;
-  }
-
   return (
+    <ErrorBoundary>
     <Router>
-      <div className="App">
-        {user && (
-          <nav className="navbar">
-            <div className="nav-container">
-              <Link to="/" className="nav-brand">📚 Bibliothèque</Link>
-              <div className="nav-links">
-                <Link to="/">Accueil</Link>
-                <Link to="/books">Livres</Link>
-                <Link to="/my-loans">Mes Emprunts</Link>
-                {(user.role === 'admin' || user.role === 'librarian') && (
-                  <Link to="/dashboard">Dashboard</Link>
-                )}
-                <span className="user-info">👤 {user.username}</span>
-                <button onClick={handleLogout} className="btn-logout">Déconnexion</button>
-              </div>
-            </div>
-          </nav>
-        )}
-
-        <div className="main-content">
+      <ScrollToTop />
+      <ToastProvider>
+        {!user ? (
           <Routes>
-            <Route path="/login" element={
-              user ? <Navigate to="/" /> : <Login onLogin={handleLogin} />
-            } />
-            <Route path="/register" element={
-              user ? <Navigate to="/" /> : <Register onRegister={handleLogin} />
-            } />
-            <Route path="/" element={
-              user ? <Home user={user} /> : <Navigate to="/login" />
-            } />
-            <Route path="/books" element={
-              user ? <BookList user={user} /> : <Navigate to="/login" />
-            } />
-            <Route path="/books/:id" element={
-              user ? <BookDetail user={user} /> : <Navigate to="/login" />
-            } />
-            <Route path="/my-loans" element={
-              user ? <MyLoans user={user} /> : <Navigate to="/login" />
-            } />
-            <Route path="/dashboard" element={
-              user && (user.role === 'admin' || user.role === 'librarian') ? 
-                <Dashboard user={user} /> : <Navigate to="/" />
-            } />
+            <Route path="/login" element={<Login onLogin={handleLogin} />} />
+            <Route path="/register" element={<Register onRegister={handleLogin} />} />
+            <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
-        </div>
-      </div>
+        ) : (
+          <>
+            <Header user={user} isStaff={isStaff} onLogout={handleLogout} />
+            <main className="wrap page">
+              <Routes>
+                <Route path="/" element={<Home user={user} />} />
+                <Route path="/books" element={<BookList />} />
+                <Route path="/books/:id" element={<BookDetail user={user} />} />
+                <Route path="/my-loans" element={<MyLoans user={user} />} />
+                {isStaff && <Route path="/dashboard" element={<Dashboard />} />}
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </main>
+          </>
+        )}
+      </ToastProvider>
     </Router>
-  );
-}
-
-function Home({ user }) {
-  return (
-    <div className="home">
-      <div className="hero">
-        <h1>Bienvenue, {user.firstName || user.username} ! 👋</h1>
-        <p>Explorez notre collection de livres et gérez vos emprunts facilement.</p>
-        <div className="hero-actions">
-          <Link to="/books" className="btn btn-primary">Parcourir les livres</Link>
-          <Link to="/my-loans" className="btn btn-secondary">Mes emprunts</Link>
-        </div>
-      </div>
-
-      <div className="features">
-        <div className="feature-card">
-          <div className="feature-icon">📖</div>
-          <h3>Large Collection</h3>
-          <p>Des milliers de livres à votre disposition</p>
-        </div>
-        <div className="feature-card">
-          <div className="feature-icon">🔍</div>
-          <h3>Recherche Facile</h3>
-          <p>Trouvez rapidement ce que vous cherchez</p>
-        </div>
-        <div className="feature-card">
-          <div className="feature-icon">⏰</div>
-          <h3>Gestion d'Emprunts</h3>
-          <p>Suivez vos emprunts et dates de retour</p>
-        </div>
-        <div className="feature-card">
-          <div className="feature-icon">⭐</div>
-          <h3>Notes et Avis</h3>
-          <p>Partagez votre opinion sur les livres</p>
-        </div>
-      </div>
-    </div>
+    </ErrorBoundary>
   );
 }
 
