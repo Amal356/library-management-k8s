@@ -39,6 +39,10 @@ Application déployée sur le cluster K3S, version `1.1.0` du frontend.
 
 ![Page d'accueil](captures/06-accueil.png)
 
+**Catalogue** : recherche, catégories et stock disponible
+
+![Catalogue de livres](captures/05-catalogue.png)
+
 **Fiche d'un livre**
 
 ![Fiche d'un livre](captures/07-livre.png)
@@ -50,6 +54,10 @@ Application déployée sur le cluster K3S, version `1.1.0` du frontend.
 **Mes emprunts** : rendre ou prolonger un livre
 
 ![Liste des emprunts](captures/02-mes-emprunts.png)
+
+**Gestion** : page réservée aux rôles `admin` et `librarian`
+
+![Page de gestion](captures/09-gestion.png)
 
 **CI GitHub Actions** : construction et publication des 4 images
 
