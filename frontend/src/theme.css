@@ -83,7 +83,7 @@ h2 { font-size: 1.35rem; font-weight: 700; line-height: 1.2; }
 .finder .button { font-size: 1.05rem; }
 .finder ~ .heading { margin-bottom: 1rem; }
 .calendar { margin-top: 2.25rem; }
-.calendar-days { display: grid; grid-template-columns: repeat(21, minmax(0, 1fr)); padding-bottom: .5rem; border-bottom: 3px solid var(--ink); }
+.calendar-days { display: grid; grid-template-columns: repeat(22, minmax(0, 1fr)); padding-bottom: .5rem; border-bottom: 3px solid var(--ink); }
 .calendar-days span { display: grid; justify-items: end; padding-right: .35rem; font-weight: 650; font-stretch: 85%; line-height: 1.3; }
 .calendar-days small { font-size: .82rem; font-weight: 450; color: var(--muted); }
 .calendar-days .weekend { color: var(--muted); font-weight: 450; }

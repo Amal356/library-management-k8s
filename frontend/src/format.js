@@ -29,16 +29,21 @@ export const euros = (value) =>
 
 export const count = (n, one, many = `${one}s`) => `${n} ${n > 1 ? many : one}`;
 
-// Positive: days left. Negative: days past the due date.
+const midnight = (value) => new Date(value).setHours(0, 0, 0, 0);
+
+// Days left are counted on the calendar (due today: 0).
+// Late loans are negative and counted like the loan-service does for fines.
 export function daysLeft(loan) {
-  const gap = (new Date(loan.due_date) - new Date()) / DAY;
-  return gap < 0 ? -Math.ceil(-gap) : Math.ceil(gap);
+  const late = (new Date() - new Date(loan.due_date)) / DAY;
+  if (late > 0) return -Math.ceil(late);
+  return Math.round((midnight(loan.due_date) - midnight(new Date())) / DAY);
 }
 
 export function dueLabel(loan) {
   const days = daysLeft(loan);
   if (days < 0) return `Date dépassée de ${count(-days, 'jour')}`;
-  return days <= 1 ? 'Retour demain au plus tard' : `Retour dans ${days} jours`;
+  if (days === 0) return "Retour aujourd'hui";
+  return days === 1 ? 'Retour demain' : `Retour dans ${days} jours`;
 }
 
 export const byDueDate = (a, b) => new Date(a.due_date) - new Date(b.due_date);
