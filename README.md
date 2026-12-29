@@ -29,29 +29,25 @@ Chaque microservice possède **sa propre base** (pattern *database per service*)
 
 ## Captures d'écran
 
-Application déployée sur le cluster K3S, version `1.1.0` du frontend.
+Application déployée sur le cluster K3S, version `2.0.1` du frontend.
 
-**Connexion** : le fond affiche les livres du catalogue
+**Connexion** : les titres du catalogue s'affichent sous le formulaire
 
 ![Page de connexion](captures/01-connexion.png)
 
-**Accueil** : recherche, livres à rendre et derniers ajouts
+**Aujourd'hui** : calendrier des retours, recherche et derniers livres arrivés
 
 ![Page d'accueil](captures/06-accueil.png)
 
-**Catalogue** : recherche, catégories et stock disponible
+**Catalogue** : chaque livre a sa cote (catégorie, auteur, année) et son stock
 
-![Catalogue de livres](captures/05-catalogue.png)
+![Catalogue](captures/05-catalogue.png)
 
-**Fiche d'un livre**
+**Fiche d'un livre emprunté** : la date de retour est tamponnée sur la cote
 
 ![Fiche d'un livre](captures/07-livre.png)
 
-**Avis des lecteurs**, enregistrés dans MongoDB
-
-![Avis des lecteurs](captures/08-avis.png)
-
-**Mes emprunts** : rendre ou prolonger un livre
+**Mes emprunts** : rendre ou prolonger un livre, et historique avec les amendes
 
 ![Liste des emprunts](captures/02-mes-emprunts.png)
 
